@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>桌面图标蜂群大乱斗 · swarm-desk-war</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; user-select:none; }
+  body { background:#07090F; color:#fff; font-family:"Microsoft YaHei",sans-serif; overflow:hidden; }
+  canvas { display:block; width:100vw; height:100vh; }
+  .hud {
+    position:fixed; top:16px; left:50%; transform:translateX(-50%);
+    display:flex; gap:10px; padding:8px 16px; border-radius:999px;
+    background:rgba(14,18,30,0.86); border:1px solid rgba(0,229,255,0.35);
+    box-shadow:0 10px 30px rgba(0,0,0,0.55); z-index:10; align-items:center;
+  }
+  .btn {
+    padding:6px 14px; border-radius:999px; border:1px solid rgba(255,255,255,0.16);
+    background:rgba(255,255,255,0.06); color:#E2E8F0; font-size:13px; font-weight:700; cursor:pointer;
+  }
+  .btn.active { background:linear-gradient(135deg,#00E5FF,#388BFF); color:#050811; border-color:transparent; }
+  .badge { font-size:12px; color:#7CFF00; font-weight:700; margin-right:6px; }
+</style>
+</head>
+<body>
+<div class="hud">
+  <span class="badge">● 24 AI 光标蜂群接管中</span>
+  <button class="btn active" onclick="setMode(0)">1 蜂群抢图标混战</button>
+  <button class="btn" onclick="setMode(1)">2 140BPM 音浪蹦迪</button>
+  <button class="btn" onclick="setMode(2)">3 星系黑洞引力环</button>
+  <button class="btn" onclick="setMode(3)">4 黄金矩阵秒归位</button>
+</div>
+<canvas id="c"></canvas>
+<script>
+
+// === Built-in 24-Agent CursorSwarm Visualization Engine ===
+class AgentSwarmOverlay {
+  constructor(roles, count = 22) {
+    this.roles = roles;
+    this.palette = [
+      '#FF3B6B', '#00E5FF', '#7CFF00', '#FFB800', '#B366FF',
+      '#FF6B2B', '#00FFA3', '#388BFF', '#FF47DA', '#FFE600'
+    ];
+    this.agents = [];
+    for (let k = 0; k < count; k++) {
+      const col = this.palette[k % this.palette.length];
+      const tag = String(k + 1).padStart(2, '0') + ' ' + roles[k % roles.length];
+      this.agents.push({
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * window.innerHeight,
+        tx: Math.random() * window.innerWidth,
+        ty: Math.random() * window.innerHeight,
+        vx: 0, vy: 0,
+        color: col,
+        tag: tag,
+        speed: 0.08 + (k % 7) * 0.018,
+        clickPulse: 0,
+        timer: Math.floor(Math.random() * 25)
+      });
+    }
+    this.enabled = true;
+    this.ripples = [];
+  }
+  setTargetsAround(cx, cy, rx, ry) {
+    for (const a of this.agents) {
+      a.tx = cx + (Math.random() - 0.5) * 2 * rx;
+      a.ty = cy + (Math.random() - 0.5) * 2 * ry;
+    }
+  }
+  step(w, h, targetCallback) {
+    if (!this.enabled) return;
+    for (let idx = 0; idx < this.agents.length; idx++) {
+      const a = this.agents[idx];
+      a.timer--;
+      const dx = a.tx - a.x, dy = a.ty - a.y;
+      a.x += dx * a.speed;
+      a.y += dy * a.speed;
+      if (a.timer <= 0 || (dx * dx + dy * dy < 140)) {
+        a.clickPulse = 1.0;
+        this.ripples.push({ x: a.x, y: a.y, r: 3, alpha: 0.9, color: a.color });
+        if (targetCallback) {
+          const pt = targetCallback(idx, a, w, h);
+          if (pt) { a.tx = pt.x; a.ty = pt.y; }
+        } else {
+          a.tx = w * (0.12 + Math.random() * 0.76);
+          a.ty = h * (0.12 + Math.random() * 0.76);
+        }
+        a.timer = 14 + Math.floor(Math.random() * 26);
+      }
+      if (a.clickPulse > 0) a.clickPulse = Math.max(0, a.clickPulse - 0.08);
+    }
+    for (let r = this.ripples.length - 1; r >= 0; r--) {
+      this.ripples[r].r += 2.2;
+      this.ripples[r].alpha -= 0.055;
+      if (this.ripples[r].alpha <= 0) this.ripples.splice(r, 1);
+    }
+  }
+  draw(ctx) {
+    if (!this.enabled) return;
+    ctx.save();
+    // Cooperative laser mesh lines between nearby active cursors
+    ctx.lineWidth = 1.1;
+    for (let a = 0; a < this.agents.length; a += 2) {
+      const p1 = this.agents[a], p2 = this.agents[(a + 1) % this.agents.length];
+      const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      if (dist < 340) {
+        ctx.strokeStyle = p1.color + '44';
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+    }
+    // Click ripples
+    for (const rp of this.ripples) {
+      ctx.strokeStyle = rp.color;
+      ctx.globalAlpha = Math.max(0, rp.alpha);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // Draw crisp vector pointer + role pill badge
+    ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+    for (const a of this.agents) {
+      const sc = 1.0 - a.clickPulse * 0.18;
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.scale(sc, sc);
+      // Pointer triangle
+      ctx.fillStyle = a.color;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 19);
+      ctx.lineTo(5.5, 14.5);
+      ctx.lineTo(10.5, 22);
+      ctx.lineTo(13.5, 20.2);
+      ctx.lineTo(8.5, 13);
+      ctx.lineTo(15, 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Pill badge
+      const tw = ctx.measureText(a.tag).width + 14;
+      const bx = 14, by = 16;
+      ctx.fillStyle = 'rgba(12, 15, 24, 0.88)';
+      ctx.strokeStyle = a.color;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 22, 11);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(a.tag, bx + 7, by + 15);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = canvas.width = window.innerWidth, H = canvas.height = window.innerHeight;
+window.addEventListener('resize', () => { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; });
+
+const ICON_DEFS = [
+  ['📁','年度项目'],['📊','营收总表'],['🎬','成片工程'],['🎵','摸鱼歌单'],['🖼️','素材图库'],['💻','终端控制台'],
+  ['📝','述职报告'],['🚀','一键发布'],['🧠','AI技能包'],['📦','备份归档'],['🎨','海报源文件'],['⚡','效率脚本'],
+  ['📅','排期日历'],['🔍','竞品雷达'],['🛡️','合同审查'],['🌐','云端同步'],['🎮','解压空间'],['📈','增长看板'],
+  ['🗂️','客户档案'],['🔧','系统工具'],['💡','灵感便签'],['🏆','爆款母本'],['📷','实拍原片'],['🎧','降噪白噪音']
+];
+
+const icons = ICON_DEFS.map((d, idx) => {
+  const col = idx % 6, row = Math.floor(idx / 6);
+  return {
+    emoji: d[0], name: d[1],
+    x: 110 + col * 130, y: 120 + row * 135,
+    vx: (Math.random() - 0.5) * 8, vy: (Math.random() - 0.5) * 8,
+    hx: 110 + col * 130, hy: 120 + row * 135,
+    angle: 0, scale: 1, glow: '#00E5FF', hp: 100
+  };
+});
+
+const particles = [];
+let mode = 0, tick = 0;
+const swarm = new AgentSwarmOverlay(['抢夺图标','阵型编排','物理引擎','节奏同步','引力牵引','碰撞火花','坐标锁定','队列校准'], 24);
+
+function spawnSparks(x, y, col, n = 10) {
+  for (let k = 0; k < n; k++) {
+    const a = Math.random() * Math.PI * 2, sp = 2 + Math.random() * 7;
+    particles.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp, life: 1, col });
+  }
+}
+
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('.btn').forEach((b, idx) => b.classList.toggle('active', idx === m));
+  spawnSparks(W/2, H/2, '#00E5FF', 36);
+}
+
+// Auto cycle modes for thrilling live showcase
+setInterval(() => { setMode((mode + 1) % 4); }, 4200);
+window.addEventListener('keydown', e => {
+  if (e.key >= '1' && e.key <= '4') setMode(Number(e.key) - 1);
+  if (e.key.toLowerCase() === 'b') swarm.enabled = !swarm.enabled;
+  if (e.code === 'Space') setMode((mode + 1) % 4);
+});
+
+function loop() {
+  tick++;
+  ctx.fillStyle = '#07090F';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle cyber grid background
+  ctx.strokeStyle = 'rgba(56,139,255,0.08)';
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < W; gx += 64) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+  for (let gy = 0; gy < H; gy += 64) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+
+  // Update icons by mode
+  const cx = W * 0.5, cy = H * 0.52;
+  icons.forEach((ic, idx) => {
+    if (mode === 0) {
+      // Chaotic tug-of-war battle
+      ic.x += ic.vx; ic.y += ic.vy;
+      if (ic.x < 70 || ic.x > W - 70) { ic.vx *= -1; spawnSparks(ic.x, ic.y, '#FF3B6B', 6); }
+      if (ic.y < 90 || ic.y > H - 80) { ic.vy *= -1; spawnSparks(ic.x, ic.y, '#00E5FF', 6); }
+      ic.angle = Math.sin(tick * 0.15 + idx) * 0.22;
+      ic.scale = 1 + Math.sin(tick * 0.2 + idx) * 0.08;
+    } else if (mode === 1) {
+      // 140BPM Equalizer Dance Wave
+      const col = idx % 8, row = Math.floor(idx / 8);
+      const tx = W * 0.16 + col * (W * 0.68 / 7);
+      const bounce = Math.sin(tick * 0.24 + col * 0.8) * 95;
+      const ty = H * 0.34 + row * 150 + bounce;
+      ic.x += (tx - ic.x) * 0.16;
+      ic.y += (ty - ic.y) * 0.16;
+      ic.angle = Math.sin(tick * 0.24 + idx) * 0.28;
+      ic.scale = 1.05 + Math.max(0, Math.sin(tick * 0.24 + col)) * 0.22;
+    } else if (mode === 2) {
+      // Galaxy Vortex Orbit
+      const ring = (idx % 2 === 0) ? Math.min(W, H) * 0.24 : Math.min(W, H) * 0.37;
+      const ang = tick * 0.045 * (idx % 2 === 0 ? 1 : -0.8) + (idx / icons.length) * Math.PI * 2;
+      const tx = cx + Math.cos(ang) * ring * 1.25;
+      const ty = cy + Math.sin(ang) * ring * 0.82;
+      ic.x += (tx - ic.x) * 0.14;
+      ic.y += (ty - ic.y) * 0.14;
+      ic.angle = ang + Math.PI * 0.5;
+      ic.scale = 1.08;
+    } else {
+      // Snap into Golden Ratio Clean Matrix
+      const cols = 6, col = idx % cols, row = Math.floor(idx / cols);
+      const startX = cx - (cols - 1) * 145 * 0.5, startY = cy - 1.5 * 140;
+      const tx = startX + col * 145, ty = startY + row * 140;
+      ic.x += (tx - ic.x) * 0.2;
+      ic.y += (ty - ic.y) * 0.2;
+      ic.angle *= 0.8;
+      ic.scale += (1.0 - ic.scale) * 0.2;
+    }
+  });
+
+  // Pairwise icon collisions in mode 0
+  if (mode === 0) {
+    for (let a = 0; a < icons.length; a++) {
+      for (let b = a + 1; b < icons.length; b++) {
+        const dx = icons[b].x - icons[a].x, dy = icons[b].y - icons[a].y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0 && d < 84) {
+          const nx = dx / d, ny = dy / d;
+          icons[a].vx -= nx * 1.4; icons[a].vy -= ny * 1.4;
+          icons[b].vx += nx * 1.4; icons[b].vy += ny * 1.4;
+          if (Math.random() < 0.25) spawnSparks((icons[a].x+icons[b].x)/2, (icons[a].y+icons[b].y)/2, '#FFB800', 5);
+        }
+      }
+    }
+  }
+
+  // Step swarm cursors locked onto live icons
+  swarm.step(W, H, (agentIdx) => {
+    const targetIcon = icons[(agentIdx + Math.floor(tick / 18)) % icons.length];
+    spawnSparks(targetIcon.x, targetIcon.y, swarm.agents[agentIdx].color, 4);
+    if (mode === 0) {
+      targetIcon.vx += (Math.random() - 0.5) * 9;
+      targetIcon.vy += (Math.random() - 0.5) * 9;
+    }
+    return { x: targetIcon.x + (Math.random()-0.5)*24, y: targetIcon.y + (Math.random()-0.5)*24 };
+  });
+
+  // Draw icons
+  ctx.textAlign = 'center';
+  icons.forEach((ic, idx) => {
+    ctx.save();
+    ctx.translate(ic.x, ic.y);
+    ctx.rotate(ic.angle);
+    ctx.scale(ic.scale, ic.scale);
+    ctx.fillStyle = 'rgba(22, 30, 52, 0.88)';
+    ctx.strokeStyle = swarm.palette[idx % swarm.palette.length];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-42, -44, 84, 88, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '34px "Segoe UI Emoji", sans-serif';
+    ctx.fillText(ic.emoji, 0, 2);
+    ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = '#F1F5F9';
+    ctx.fillText(ic.name, 0, 30);
+    ctx.restore();
+  });
+
+  // Draw sparks
+  for (let p = particles.length - 1; p >= 0; p--) {
+    const pt = particles[p];
+    pt.x += pt.vx; pt.y += pt.vy; pt.life -= 0.04;
+    if (pt.life <= 0) { particles.splice(p, 1); continue; }
+    ctx.globalAlpha = pt.life;
+    ctx.fillStyle = pt.col;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  swarm.draw(ctx);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
